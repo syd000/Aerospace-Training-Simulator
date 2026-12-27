@@ -1,255 +1,185 @@
 using TMPro;
 using UnityEngine;
-using UnityEngine.UI;
-using UnityEngine.EventSystems;
 
 public class InstrumentDisplay : MonoBehaviour
 {
-    public InstrumentSimulator simulator;
+    [SerializeField] private InstrumentSimulator simulator;
 
     [Header("Instrument Values")]
-    public TMP_Text airspeedText;
-    public TMP_Text altitudeText;
-    public TMP_Text headingText;
-    public TMP_Text attitudeText;
-    public TMP_Text turnText;
-    public TMP_Text verticalSpeedText;
+    [SerializeField] private TMP_Text airspeedText, altitudeText, headingText, attitudeText, turnText, verticalSpeedText;
 
-    [Header("Airspeed")]
-    public RectTransform airspeedNeedle;
-
-    [Header("Attitude")]
-    public RectTransform horizon;
-
-    [Header("Altimeter")]
-    public RectTransform altitudeNeedle;
-
-    [Header("Turn Coordinator")]
-    public RectTransform turnAircraft;
-    public RectTransform turnBall;
-
-    [Header("Heading")]
-    public RectTransform compassCard;
-
-    [Header("Vertical Speed")]
-    public RectTransform verticalSpeedNeedle;
+    [Header("Instrument Visuals")]
+    [SerializeField] private RectTransform airspeedNeedle, horizon, attitudeBankRing;
+    [SerializeField] private RectTransform altitudeNeedle, altitudeThousandsNeedle, altitudeTenThousandsNeedle;
+    [SerializeField] private RectTransform turnAircraft, turnBall, compassCard, verticalSpeedNeedle;
 
     [Header("Information Panel")]
-    public GameObject infoPanel;
-    public TMP_Text infoTitle;
-    public TMP_Text infoDescription;
+    [SerializeField] private GameObject infoPanel;
+    [SerializeField] private TMP_Text infoTitle, infoDescription;
 
     [Header("Question UI")]
-    public TMP_Text questionText;
-    public TMP_Text[] answerTexts;
-    public TMP_Text feedbackText;
-    public TMP_Text scoreText;
-    public GameObject feedbackPanel;
+    [SerializeField] private TMP_Text questionText, feedbackText, scoreText;
+    [SerializeField] private TMP_Text[] answerTexts;
+    [SerializeField] private GameObject feedbackPanel;
 
-    void Start()
+    [Header("Testing")]
+    [SerializeField] private TMP_Text testScenarioText;
+
+    // Calibrated constants: change here only if your artwork changes.
+    private static readonly float[] AirValues = {40,60,80,100,120,140,160,180,200};
+    private static readonly float[] AirAngles = {-36,-72,-108,-144,-180,-216,-252,-288,-324};
+    private static readonly float[] VsiValues = {-2000,-1500,-1000,-500,0,500,1000,1500,2000};
+    private static readonly float[] VsiAngles = {262,220,180,135,90,45,0,-40,-82};
+    private const float PitchPixels = 3f, MaxPitch = 20f;
+    private const float AltimeterOffset = 0f, HeadingOffset = 120f;
+    private const float StandardTurnRate = 3f, StandardTurnAngle = 15f, MaxBallOffset = 35f;
+
+    private void Awake()
     {
-        // Hide the instrument information panel
+        if (simulator == null) simulator = FindFirstObjectByType<InstrumentSimulator>();
+    }
+
+    private void Start()
+    {
         HideInfo();
-
-        feedbackPanel.SetActive(false);
-
-        // Initial instrument values
-        airspeedText.text = "--";
-        altitudeText.text = "--";
-        headingText.text = "--";
-        attitudeText.text = "PITCH --°  BANK --°";
-        turnText.text = "-- °/s";
-        verticalSpeedText.text = "--";
-
-        // Initial question and feedback
-        questionText.text = "Click Generate to start!";
-        feedbackText.text = "";
-
-        // Initial answer buttons
-        for (int i = 0; i < answerTexts.Length; i++)
-        {
-            answerTexts[i].text = "";
-        }
-
-        // Initial score
-        scoreText.text = "Score: 0";
+        SetActive(feedbackPanel, false);
+        SetText(questionText, "Click Generate to start!");
+        SetText(feedbackText, "");
+        if (answerTexts != null) foreach (TMP_Text answer in answerTexts) SetText(answer, "");
+        RefreshScore(0);
     }
 
     public void RefreshDisplay()
     {
-        AircraftData data = simulator.data;
+        if (simulator == null) return;
+        AircraftData d = simulator.data;
+        SetText(airspeedText, d.airspeed.ToString("F0"));
+        SetText(altitudeText, d.altitude.ToString("F0"));
+        SetText(headingText, (Mathf.RoundToInt(Mathf.Repeat(d.heading,360f)) % 360).ToString("000") + "°");
+        SetText(attitudeText, $"PITCH {d.pitch:F0}°  BANK {d.bank:F0}°");
+        SetText(turnText, $"{d.turnRate:F1}°/s");
+        SetText(verticalSpeedText, d.verticalSpeed.ToString("F0"));
 
-        // Digital readings
-        airspeedText.text = data.airspeed.ToString("F0");
-        altitudeText.text = data.altitude.ToString("F0");
-        headingText.text = data.heading.ToString("F0") + "°";
+        Rotate(airspeedNeedle, CalibratedAngle(d.airspeed, AirValues, AirAngles));
+        UpdateAttitude(d.pitch, d.bank);
+        UpdateAltimeter(d.altitude);
+        UpdateTurn(d.turnRate, d.slip);
+        Rotate(compassCard, HeadingOffset + Mathf.Repeat(d.heading, 360f));
+        Rotate(verticalSpeedNeedle, CalibratedAngle(d.verticalSpeed, VsiValues, VsiAngles));
+    }
 
-        attitudeText.text =
-            "PITCH " + data.pitch.ToString("F0") +
-            "°  BANK " + data.bank.ToString("F0") + "°";
-
-        turnText.text = data.turnRate.ToString("F1") + "°/s";
-
-        verticalSpeedText.text =
-            data.verticalSpeed.ToString("F0");
-
-        // Airspeed needle: 0–200 knots
-        SetNeedle(airspeedNeedle, data.airspeed, 0, 200);
-
-        // Attitude: move and rotate the horizon
+    private void UpdateAttitude(float pitch, float bank)
+    {
         if (horizon != null)
         {
-            horizon.localRotation =
-                Quaternion.Euler(0, 0, -data.bank);
-
-            Vector2 position = horizon.anchoredPosition;
-            position.y = -data.pitch * 3f;
-            horizon.anchoredPosition = position;
+            Vector2 p = horizon.anchoredPosition;
+            p.y = -Mathf.Clamp(pitch, -MaxPitch, MaxPitch) * PitchPixels;
+            horizon.anchoredPosition = p;
+            Rotate(horizon, -bank);
         }
+        Rotate(attitudeBankRing, -bank);
+    }
 
-        // Simplified altimeter needle: 0–10,000 feet
-        SetNeedle(altitudeNeedle, data.altitude, 0, 10000);
+    private void UpdateAltimeter(float altitude)
+    {
+        RotateAltitude(altitudeNeedle, altitude, 1000f);
+        RotateAltitude(altitudeThousandsNeedle, altitude, 10000f);
+        RotateAltitude(altitudeTenThousandsNeedle, altitude, 100000f);
+    }
 
-        // Turn coordinator: aircraft tilts with turn rate
-        if (turnAircraft != null)
-        {
-            turnAircraft.localRotation =
-                Quaternion.Euler(0, 0, -data.turnRate * 15f);
-        }
+    private void RotateAltitude(RectTransform needle, float altitude, float feetPerRotation)
+    {
+        Rotate(needle, AltimeterOffset - Mathf.Repeat(altitude / feetPerRotation, 1f) * 360f);
+    }
 
-        // Inclinometer ball moves with slip
+    private void UpdateTurn(float rate, float slip)
+    {
+        float normalized = Mathf.Clamp(rate / StandardTurnRate, -1.5f, 1.5f);
+        Rotate(turnAircraft, -normalized * StandardTurnAngle);
         if (turnBall != null)
         {
-            Vector2 position = turnBall.anchoredPosition;
-            position.x = data.slip * 35f;
-            turnBall.anchoredPosition = position;
+            Vector2 p = turnBall.anchoredPosition;
+            p.x = Mathf.Clamp(slip, -1f, 1f) * MaxBallOffset;
+            turnBall.anchoredPosition = p;
         }
-
-        // Heading card rotates opposite aircraft heading
-        if (compassCard != null)
-        {
-            compassCard.localRotation =
-                Quaternion.Euler(0, 0, -data.heading);
-        }
-
-        // Vertical speed: -2000 to +2000 ft/min
-        SetNeedle(verticalSpeedNeedle,
-            data.verticalSpeed, -2000, 2000);
     }
 
-    void SetNeedle(
-        RectTransform needle,
-        float value,
-        float minValue,
-        float maxValue)
+    private static void Rotate(RectTransform target, float angle)
     {
-        if (needle == null)
-            return;
-
-        float t = Mathf.InverseLerp(minValue, maxValue, value);
-
-        float angle = Mathf.Lerp(135f, -135f, t);
-
-        needle.localRotation =
-            Quaternion.Euler(0, 0, angle);
+        if (target != null) target.localRotation = Quaternion.Euler(0, 0, angle);
     }
 
-    public void RefreshQuestion(InstrumentQuestion question)
+    private static float CalibratedAngle(float value, float[] values, float[] angles)
     {
-        feedbackPanel.SetActive(false);
+        if (value <= values[0]) return angles[0];
+        for (int i = 1; i < values.Length; i++)
+            if (value <= values[i])
+                return Mathf.Lerp(angles[i-1], angles[i], Mathf.InverseLerp(values[i-1], values[i], value));
+        return angles[angles.Length-1];
+    }
 
-        questionText.text = question.question;
-
+    public void RefreshQuestion(InstrumentQuestion q)
+    {
+        SetActive(feedbackPanel, false);
+        if (q == null) return;
+        SetText(questionText, q.question);
+        if (answerTexts == null) return;
         for (int i = 0; i < answerTexts.Length; i++)
         {
-            if (i < question.answers.Length)
-                answerTexts[i].text = question.answers[i];
-            else
-                answerTexts[i].text = "";
+            bool available = i < q.answers.Length;
+            SetText(answerTexts[i], available ? q.answers[i] : "");
+            if (answerTexts[i] != null && answerTexts[i].transform.parent != null)
+            {
+                UnityEngine.UI.Button button = answerTexts[i].GetComponentInParent<UnityEngine.UI.Button>();
+                if (button != null) button.interactable = available;
+            }
         }
     }
 
-    public void ShowFeedback(
-        string message,
-        string explanation,
-        bool correct)
+    public void ClearQuestion(string message)
     {
-        feedbackPanel.SetActive(true);
-
-        feedbackText.text = message + "\n" + explanation;
-
-        feedbackText.color = correct
-            ? new Color(0.3f, 0.8f, 0.4f)
-            : new Color(0.9f, 0.35f, 0.3f);
+        SetActive(feedbackPanel, false);
+        SetText(feedbackText, "");
+        SetText(questionText, message);
+        if (answerTexts != null) foreach (TMP_Text answer in answerTexts) SetText(answer, "");
     }
 
-    public void RefreshScore(int score)
+    public void ShowFeedback(string message, string explanation, bool correct)
     {
-        scoreText.text = "Score: " + score;
+        SetActive(feedbackPanel, true);
+        SetText(feedbackText, message + "\n" + explanation);
+        if (feedbackText != null) feedbackText.color = correct ? new Color(.3f,.8f,.4f) : new Color(.9f,.35f,.3f);
     }
 
-    public void ShowInfo(
-        string title,
-        string description)
-    {
-        infoPanel.SetActive(true);
+    public void RefreshScore(int score) => SetText(scoreText, "Score: " + score);
 
-        infoTitle.text = title;
-        infoDescription.text = description;
+    public void RefreshTestLabel(int index, int total, string name, bool testing)
+    {
+        SetText(testScenarioText, testing ? $"TEST {index + 1}/{total} - {name}" : "PRACTICE MODE");
     }
 
-    public void HideInfo()
+    public void ShowInfo(string title, string description)
     {
-        infoPanel.SetActive(false);
+        SetActive(infoPanel, true);
+        SetText(infoTitle, title);
+        SetText(infoDescription, description);
     }
+
+    public void HideInfo() => SetActive(infoPanel, false);
 
     public void ShowInstrumentInfo(int id)
     {
-        infoPanel.SetActive(true);
-
         switch (id)
         {
-            case 0:
-                ShowInfo(
-                    "AIRSPEED INDICATOR",
-                    "Displays indicated airspeed. Read the speed in knots (KTS). Shows how fast the aircraft is moving through the air."
-                );
-                break;
-
-            case 1:
-                ShowInfo(
-                    "ATTITUDE INDICATOR",
-                    "Displays the aircraft's pitch and bank. Look at the aircraft symbol relative to the horizon. Shows the aircraft's orientation relative to the horizon."
-                );
-                break;
-
-            case 2:
-                ShowInfo(
-                    "ALTIMETER",
-                    "Displays indicated altitude. Read the altitude in feet. Increasing readings indicate a gain in altitude."
-                );
-                break;
-
-            case 3:
-                ShowInfo(
-                    "TURN COORDINATOR",
-                    "Indicates turn behavior and coordination. Observe the miniature airplane and inclinometer ball. Helps interpret the aircraft's turning behavior and coordination."
-                );
-                break;
-
-            case 4:
-                ShowInfo(
-                    "HEADING INDICATOR",
-                    "Displays the aircraft's heading. Read the direction in degrees. Indicates the direction the aircraft is pointing."
-                );
-                break;
-
-            case 5:
-                ShowInfo(
-                    "VERTICAL SPEED INDICATOR",
-                    "Displays the rate of climb or descent. Read the rate in feet per minute (FT/MIN). Positive values indicate climbing; negative values indicate descending."
-                );
-                break;
+            case 0: ShowInfo("AIRSPEED INDICATOR", "Displays indicated airspeed in knots (KTS). Shows how fast the aircraft moves through the air."); break;
+            case 1: ShowInfo("ATTITUDE INDICATOR", "Displays pitch and bank relative to the horizon. Pitch describes nose position; bank describes sideways tilt."); break;
+            case 2: ShowInfo("ALTIMETER", "Displays indicated altitude in feet, not vertical speed. The long needle reads hundreds, the medium needle thousands, and the short needle ten-thousands."); break;
+            case 3: ShowInfo("TURN COORDINATOR", "The miniature airplane indicates turn behavior. The inclinometer ball helps indicate turn coordination."); break;
+            case 4: ShowInfo("HEADING INDICATOR", "Displays the direction the aircraft points, in degrees. North 000/360, East 090, South 180, West 270."); break;
+            case 5: ShowInfo("VERTICAL SPEED INDICATOR", "Displays climb or descent rate in feet per minute. Positive is climbing; negative is descending."); break;
         }
     }
+
+    private static void SetText(TMP_Text target, string value) { if (target != null) target.text = value; }
+    private static void SetActive(GameObject target, bool value) { if (target != null) target.SetActive(value); }
 }
