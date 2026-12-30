@@ -15,17 +15,18 @@ public class AircraftController : MonoBehaviour
     private Vector3 startPosition;
     private Quaternion startRotation;
 
+    // Save the aircraft's original position and rotation.
     void Awake()
     {
         startPosition = transform.position;
         startRotation = transform.rotation;
     }
 
+    // Smoothly accelerate, rotate and move the aircraft.
     void Update()
     {
         currentSpeed = Mathf.MoveTowards(
-            currentSpeed,
-            desiredSpeed,
+            currentSpeed, desiredSpeed,
             acceleration * Time.deltaTime
         );
 
@@ -42,36 +43,42 @@ public class AircraftController : MonoBehaviour
         );
     }
 
+    // Move forward without turning.
     public void MoveStraight()
     {
         desiredSpeed = moveSpeed;
         turnDirection = 0;
     }
 
+    // Move forward while turning left.
     public void TurnLeft()
     {
         desiredSpeed = moveSpeed;
         turnDirection = -1;
     }
 
+    // Move forward while turning right.
     public void TurnRight()
     {
         desiredSpeed = moveSpeed;
         turnDirection = 1;
     }
 
+    // Reduce speed without turning.
     public void SlowDown()
     {
         desiredSpeed = slowSpeed;
         turnDirection = 0;
     }
 
+    // Gradually bring the aircraft to a stop.
     public void NormalStop()
     {
         desiredSpeed = 0f;
         turnDirection = 0;
     }
 
+    // Immediately stop all movement.
     public void EmergencyStop()
     {
         desiredSpeed = 0f;
@@ -79,16 +86,24 @@ public class AircraftController : MonoBehaviour
         turnDirection = 0;
     }
 
+    // Restore the aircraft to its original position.
     public void ResetAircraft()
     {
         EmergencyStop();
 
         transform.SetPositionAndRotation(
-            startPosition,
-            startRotation
+            startPosition, startRotation
         );
     }
 
+    // Place the aircraft at a specified starting position and heading.
+    public void SetSpawn(Vector3 position, Quaternion rotation)
+    {
+        EmergencyStop();
+        transform.SetPositionAndRotation(position, rotation);
+    }
+
+    // Check whether the aircraft has stopped.
     public bool IsStopped()
     {
         return currentSpeed <= 0.01f;
